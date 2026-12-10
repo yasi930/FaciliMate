@@ -1,27 +1,16 @@
+import { prepareWhisper, transcribe } from './whisper.mjs';
 import { microphoneInput } from './audio.mjs';
-import { demoSetup, demoLines, analyzeDemo } from './analysis.mjs';
+import { demoSetup, demoLines, analyzeMeeting } from './analysis.mjs';
 
 const $ = id => document.getElementById(id);
 const form = $('config');
 let meeting;
 let microphone;
-let available = false;
 let busy = false;
 
 function status(message = '') {
   $('status').textContent = message;
   $('status').hidden = !message;
-}
-
-async function request(path, body, type = 'application/json') {
-  const response = await fetch('/api/' + path, {
-    method: 'POST', headers: { 'Content-Type': type },
-    body: type === 'application/json' ? JSON.stringify(body) : body,
-    signal: AbortSignal.timeout(55_000)
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
-  return result;
 }
 
 function readSetup() {
@@ -62,7 +51,7 @@ function renderAnalysis(analysis) {
 
 function metrics() {
   $('metrics').textContent = '文字起こし ' + (meeting.transcribeLatency ?? '—') + ' ms　分析 ' +
-    (meeting.analysisLatency ?? '—') + ' ms　推定利用料 $' + meeting.cost.toFixed(4);
+    (meeting.analysisLatency ?? '—') + ' ms　処理待ち ' + meeting.pending.length + ' 件　API利用料 0円';
 }
 
 function tick() {
@@ -91,7 +80,7 @@ function updateAgenda() {
 function start(setup, demo) {
   meeting = {
     setup, demo, start: Date.now(), index: 0, agendaStart: 0, lastSpeech: 0, speechStart: null,
-    cost: 0, lines: [], pending: [], notes: [], edits: [], signals: {}, demoIndex: 0, revision: 0
+    lines: [], pending: [], notes: [], signals: {}, demoIndex: 0, revision: 0
   };
   status();
   $('setup').hidden = true;
@@ -110,7 +99,7 @@ function start(setup, demo) {
   tick();
   metrics();
   meeting.timer = setInterval(tick, 1000);
-  renderAnalysis(analyzeDemo({ setup: { ...setup, agenda: currentAgenda().name }, recent: [] }));
+  renderAnalysis(analyzeMeeting({ setup: { ...setup, agenda: currentAgenda().name }, recent: [] }));
 }
 
 function addLine(text, start, end, agenda) {
@@ -125,7 +114,6 @@ function addLine(text, start, end, agenda) {
   input.addEventListener('input', () => { line.text = input.value; });
   input.addEventListener('change', () => {
     meeting.notes[agenda] = undefined;
-    meeting.edits[agenda] = (meeting.edits[agenda] || 0) + 1;
     if (agenda === meeting.index) queueAnalysis();
   });
   label.append(input);
@@ -158,24 +146,15 @@ async function updateAnalysis() {
 async function analyze(phase, index) {
   const agenda = meeting.setup.agendas[index].name;
   const lines = meeting.lines.filter(line => line.agenda === index);
-  const edit = meeting.edits[index];
-  const { participants, ...settings } = meeting.setup;
-  const prior = meeting.notes[index];
-  const input = {
-    phase, demo: meeting.demo, setup: { ...settings, agenda },
-    recent: lines.slice(phase === 'wrap' && !prior ? -35 : -8).map(line => line.text.slice(0, 1000)),
-    previous: prior,
-    signals: { ...meeting.signals, continuousSpeechSeconds: meeting.speechStart === null ? 0 : elapsed() - meeting.speechStart }
-  };
-  const result = meeting.demo
-    ? { analysis: analyzeDemo(input), latency: 0, cost: 0 }
-    : await request('analyze', input);
-  if (edit !== meeting.edits[index]) return;
-  meeting.notes[index] = result.analysis;
-  meeting.analysisLatency = result.latency;
-  meeting.cost += result.cost;
+  const started = performance.now();
+  const analysis = analyzeMeeting({
+    setup: { ...meeting.setup, agenda }, recent: lines.map(line => line.text),
+    signals: meeting.signals, phase
+  });
+  meeting.notes[index] = analysis;
+  meeting.analysisLatency = Math.round(performance.now() - started);
   metrics();
-  return result.analysis;
+  return analysis;
 }
 
 async function sendAudio() {
@@ -184,14 +163,18 @@ async function sendAudio() {
     while (meeting.pending.length) {
       const { blob, start, end, agenda } = meeting.pending[0];
       try {
-        const result = await request('transcribe', blob, blob.type);
+        const result = await transcribe(blob);
         meeting.pending.shift();
+        if (meeting.recognitionError) {
+          meeting.recognitionError = false;
+          status();
+        }
         meeting.transcribeLatency = result.latency;
-        meeting.cost += ((end - start) / 60) * 0.003;
         if (typeof result.text === 'string') addLine(result.text, start, end, agenda);
         metrics();
       } catch (error) {
-        status('文字起こしを一時保留しました。' + error.message + ' 未送信の音声はこの画面のメモリに保持しています。');
+        meeting.recognitionError = true;
+        status('文字起こしを一時保留しました。' + error.message + ' 未処理の音声はこの画面のメモリに保持しています。');
         return;
       }
     }
@@ -202,6 +185,7 @@ async function sendAudio() {
 function finishReport() {
   const rows = ['# ' + meeting.setup.name, '', '目的：' + meeting.setup.purpose, '所要時間：' + time(meeting.duration), '',
     '以下は自動整理です。実際の発言は文字起こしを参照してください。'];
+  if (meeting.skipped) rows.push('未処理の音声 ' + meeting.skipped + ' 区間は含まれていません。');
   for (const [index, agenda] of meeting.setup.agendas.entries()) {
     const note = meeting.notes[index];
     rows.push('', '## ' + agenda.name);
@@ -237,11 +221,19 @@ $('nextDemo').onclick = () => {
 };
 form.onsubmit = async event => {
   event.preventDefault();
-  if (busy || !available) return;
+  if (busy) return;
   try {
     const setup = readSetup();
     if (!form.elements.consent.checked) throw new Error('参加者の同意と所属組織の規程を確認してください。');
     busy = true;
+    $('live').disabled = true;
+    status('日本語 Whisper を準備中です。初回はモデルのダウンロードに時間がかかります。');
+    try {
+      await prepareWhisper(detail => status('Whisper を読み込んでいます：' + detail));
+    } catch (error) {
+      throw new Error('モデルを準備できませんでした。Hugging Face への接続とブラウザを確認し、もう一度開始してください。' + error.message);
+    }
+    status('マイクの使用を許可してください。');
     microphone = await microphoneInput({
       elapsed,
       agendaIndex: () => meeting.index,
@@ -254,22 +246,22 @@ form.onsubmit = async event => {
       },
       onAudio: segment => {
         meeting.pending.push(segment);
+        metrics();
         void sendAudio();
       }
     });
     start(setup, false);
     microphone.resume();
   } catch (error) { status(error.message); }
-  finally { busy = false; if (meeting) updateAgenda(); }
+  finally { busy = false; $('live').disabled = false; if (meeting) updateAgenda(); }
 };
 $('prepare').onclick = async () => {
   if (!form.reportValidity() || busy) return;
-  if (!form.elements.consent.checked) return status('外部APIへの送信に同意してから事前質問を生成してください。');
   busy = true;
   try {
     const { participants, ...setup } = readSetup();
-    const result = await request('analyze', { setup, recent: [], phase: 'prepare' });
-    list('preQuestions', result.analysis.questions, '質問がありません。');
+    const analysis = analyzeMeeting({ setup, phase: 'prepare' });
+    list('preQuestions', analysis.questions, '質問がありません。');
     $('preQuestions').hidden = false;
     status();
   } catch (error) { status(error.message); }
@@ -300,7 +292,7 @@ $('nextAgenda').onclick = async () => {
     meeting.index++;
     meeting.agendaStart = elapsed();
     meeting.signals = {};
-    renderAnalysis(analyzeDemo({ setup: { agenda: currentAgenda().name }, recent: [] }));
+    renderAnalysis(analyzeMeeting({ setup: { agenda: currentAgenda().name }, recent: [] }));
     if (microphone && !meeting.paused) microphone.resume();
     queueAnalysis();
   } catch (error) { status(error.message); }
@@ -320,16 +312,14 @@ $('end').onclick = async () => {
       await microphone.close();
       microphone = null;
       $('capture').textContent = '録音終了';
-      await sendAudio();
-      if (meeting.pending.length) await sendAudio();
-      if (meeting.pending.length) {
-        status('未文字起こしの音声が残っています。通信を確認し「会議を終了」を押すと再試行できます。');
-        return;
-      }
-    } else if (meeting.pending.length) {
-      await sendAudio();
-      if (meeting.pending.length) return;
     }
+    await sendAudio();
+    if (meeting.pending.length) {
+      $('finishPartial').hidden = false;
+      status('未処理の音声が ' + meeting.pending.length + ' 件あります。「会議を終了」で再試行するか、文字起こし済みの発言だけで終了できます。');
+      return;
+    }
+    $('finishPartial').hidden = true;
     await meeting.inFlight?.catch(() => {});
     status('議事概要を生成しています。');
     const failures = [];
@@ -344,6 +334,12 @@ $('end').onclick = async () => {
     $('end').disabled = false;
     if (!microphone) $('pause').hidden = true;
   }
+};
+$('finishPartial').onclick = () => {
+  if (busy || !meeting.ending || !confirm('残っている未処理の音声を破棄し、文字起こし済みの発言だけで終了しますか？')) return;
+  meeting.skipped = meeting.pending.length;
+  meeting.pending.length = 0;
+  $('end').click();
 };
 $('exportReport').onclick = () => download('facilimate-summary.md', $('report').textContent);
 $('exportText').onclick = () => download('facilimate-transcript.txt', meeting.lines.map(line =>
@@ -361,11 +357,3 @@ $('delete').onclick = () => {
 window.addEventListener('beforeunload', event => {
   if (meeting?.lines.length || meeting?.pending.length || microphone) event.preventDefault();
 });
-try {
-  const response = await fetch('/api/status');
-  available = (await response.json()).live;
-  $('live').disabled = $('prepare').disabled = !available;
-  if (!available) status('デモはすぐに試せます。ライブ会議にはサーバー側の OpenAI API キーが必要です。');
-} catch {
-  status('サーバーの状態を確認できませんでした。デモ会議は利用できます。');
-}

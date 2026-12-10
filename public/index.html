@@ -24,8 +24,8 @@
         <label>得たい成果<input name="outcome" maxlength="400"></label>
         <div class="pair"><label>沈黙の目安（秒）<input name="silence" type="number" value="10" required min="3" max="120"></label><label>連続発言の目安（秒）<input name="longSpeech" type="number" value="180" required min="15" max="1200"></label></div>
       </details>
-      <div class="disclosure"><p>ライブ会議では、録音中の音声と、会議設定・直近の発言・前回の分析結果を OpenAI に送信します。音声はアプリに永続保存しません。</p><label class="check"><input name="consent" type="checkbox">参加者の同意を取得し、所属組織の規程を確認しました</label></div>
-      <div class="buttons"><button type="submit" id="live" disabled>ライブ会議を開始</button><button type="button" class="secondary" id="prepare" disabled>事前質問を生成</button><button type="button" class="secondary" id="demo">デモ会議を試す</button></div>
+      <div class="disclosure"><p>初回は日本語対応の Whisper モデルをダウンロードします。音声の文字起こしと議事概要の整理はこの端末内で行います。音声の外部送信・永続保存、API利用料はありません。</p><label class="check"><input name="consent" type="checkbox">参加者の同意を取得し、所属組織の規程を確認しました</label></div>
+      <div class="buttons"><button type="submit" id="live">ライブ会議を開始</button><button type="button" class="secondary" id="prepare">事前質問を生成</button><button type="button" class="secondary" id="demo">デモ会議を試す</button></div>
       <ul id="preQuestions" hidden></ul>
     </form>
   </section>
@@ -36,7 +36,7 @@
       <div><small>経過 / 残り</small><strong id="clock">00:00 / 00:00</strong></div>
       <div><small>音声入力</small><strong id="capture"></strong></div>
     </div>
-    <div class="buttons toolbar"><button id="nextAgenda" class="secondary">次の議題</button><button id="nextDemo">次の発言を追加</button><button id="pause" class="secondary">録音を一時停止</button><button id="end" class="danger">会議を終了</button></div>
+    <div class="buttons toolbar"><button id="nextAgenda" class="secondary">次の議題</button><button id="nextDemo">次の発言を追加</button><button id="pause" class="secondary">録音を一時停止</button><button id="end" class="danger">会議を終了</button><button id="finishPartial" class="secondary" hidden>文字起こし済みの発言だけで終了</button></div>
     <div class="grid">
       <div class="stack">
         <article class="card highlighted"><h2>次に投げかける質問</h2><ul id="questions"></ul></article>

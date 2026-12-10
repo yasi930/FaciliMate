@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: facilimate
+    runtime: static
+    buildCommand: bash scripts/prepare-whisper.sh
+    staticPublishPath: ./public
+    headers:
+      - path: /*
+        name: Permissions-Policy
+        value: microphone=(self), camera=()
+      - path: /*.mjs
+        name: Content-Type
+        value: text/javascript
