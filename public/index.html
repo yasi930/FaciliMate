@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FaciliMate | 会議の進行支援</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+<header><div class="brand"><span aria-hidden="true">F</span> FaciliMate</div><div id="mode" class="tag">会議の準備</div></header>
+<main>
+  <p id="status" role="status" hidden></p>
+  <section id="setup">
+    <div class="intro"><h1>会議を準備する</h1><p>目的と議題を設定すると、会議の進行に役立つ質問と助言を表示します。</p></div>
+    <form id="config" class="card form">
+      <label>会議名<input name="name" required maxlength="100" placeholder="例：地域交流スペースの運営会議"></label>
+      <label>会議の目的<textarea name="purpose" required maxlength="600" placeholder="この会議で何を決めたいですか？"></textarea></label>
+      <div class="pair"><label>会議の予定時間（分）<input name="minutes" type="number" value="30" required min="1" max="720"></label><label>参加者の人数・氏名（任意）<input name="participants" maxlength="200" placeholder="例：6名"></label></div>
+      <div class="pair"><label>議題（1行に1件）<textarea name="agenda" required maxlength="800" placeholder="例：利用しやすい開館時間"></textarea></label><label>議題ごとの時間（分、1行に1件）<textarea name="agendaMinutes" required maxlength="120">15</textarea></label></div>
+      <details><summary>事前情報と進行の判断基準</summary>
+        <label>事前に把握している課題<input name="issues" maxlength="400"></label>
+        <label>引き出したい意見<input name="opinions" maxlength="400"></label>
+        <label>得たい成果<input name="outcome" maxlength="400"></label>
+        <div class="pair"><label>沈黙の目安（秒）<input name="silence" type="number" value="10" required min="3" max="120"></label><label>連続発言の目安（秒）<input name="longSpeech" type="number" value="180" required min="15" max="1200"></label></div>
+      </details>
+      <div class="disclosure"><p>ライブ会議では、録音中の音声と、会議設定・直近の発言・前回の分析結果を OpenAI に送信します。音声はアプリに永続保存しません。</p><label class="check"><input name="consent" type="checkbox">参加者の同意を取得し、所属組織の規程を確認しました</label></div>
+      <div class="buttons"><button type="submit" id="live" disabled>ライブ会議を開始</button><button type="button" class="secondary" id="prepare" disabled>事前質問を生成</button><button type="button" class="secondary" id="demo">デモ会議を試す</button></div>
+      <ul id="preQuestions" hidden></ul>
+    </form>
+  </section>
+  <section id="meeting" hidden>
+    <div class="intro"><h1 id="title"></h1><p id="purpose"></p></div>
+    <div class="card meetingbar">
+      <div><small>現在の議題</small><strong id="agenda"></strong></div>
+      <div><small>経過 / 残り</small><strong id="clock">00:00 / 00:00</strong></div>
+      <div><small>音声入力</small><strong id="capture"></strong></div>
+    </div>
+    <div class="buttons toolbar"><button id="nextAgenda" class="secondary">次の議題</button><button id="nextDemo">次の発言を追加</button><button id="pause" class="secondary">録音を一時停止</button><button id="end" class="danger">会議を終了</button></div>
+    <div class="grid">
+      <div class="stack">
+        <article class="card highlighted"><h2>次に投げかける質問</h2><ul id="questions"></ul></article>
+        <article class="card"><h2>進行アドバイス</h2><ul id="advice"></ul></article>
+        <article class="card"><h2>現在の論点</h2><p id="focus"></p><h2>これまでの議論の要点</h2><ul id="points"></ul></article>
+      </div>
+      <article class="card transcript"><h2>文字起こし</h2><p class="muted">各発言を編集できます。</p><div id="lines"></div></article>
+    </div>
+    <p class="muted" id="metrics"></p>
+  </section>
+  <section id="finished" hidden>
+    <div class="intro"><h1>会議の記録</h1><p>議事概要は自動生成です。文字起こしと照合してから共有してください。</p></div>
+    <article class="card"><h2>議事概要</h2><pre id="report"></pre></article>
+    <div class="buttons toolbar"><button id="exportReport">議事概要を出力（Markdown）</button><button id="exportText" class="secondary">文字起こしを出力（テキスト）</button><button id="delete" class="danger">画面上の記録を削除</button></div>
+  </section>
+</main>
+</body>
+</html>
