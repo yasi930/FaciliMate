@@ -1,13 +1,17 @@
 services:
   - type: web
-    name: facilimate
-    runtime: static
-    buildCommand: bash scripts/prepare-whisper.sh
-    staticPublishPath: ./public
-    headers:
-      - path: /*
-        name: Permissions-Policy
-        value: microphone=(self), camera=()
-      - path: /*.mjs
-        name: Content-Type
-        value: text/javascript
+    name: facilimate-web
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: node server.mjs
+    healthCheckPath: /api/status
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: NODE_VERSION
+        value: "24"
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: FACILIMATE_PASSWORD
+        sync: false

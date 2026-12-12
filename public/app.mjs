@@ -13,6 +13,49 @@ function status(message = '') {
   $('status').hidden = !message;
 }
 
+function showEngine() {
+  const cloud = $('engine').value === 'cloud';
+  $('access').hidden = $('cloudNotice').hidden = !cloud;
+  $('localNotice').hidden = cloud;
+  form.elements.consent.checked = false;
+  $('password').value = '';
+}
+
+$('engine').onchange = showEngine;
+
+async function configureEngine() {
+  let enabled = false;
+  try {
+    const response = await fetch('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+    enabled = response.ok && (await response.json()).enabled === true;
+  } catch {
+    // Static deployments can still use the on-device model.
+  }
+  $('engine').options[0].disabled = !enabled;
+  $('engine').value = enabled ? 'cloud' : 'local';
+  $('engine').disabled = !enabled;
+  $('live').disabled = false;
+  showEngine();
+  if (!enabled && !meeting) status('無料版を利用できます。有料版には Render Web Service の設定が必要です。');
+}
+void configureEngine();
+
+async function cloudRequest(path, password, blob) {
+  const started = performance.now();
+  const response = await fetch('/api/' + path, {
+    method: 'POST', body: blob, redirect: 'error',
+    headers: { Authorization: 'Bearer ' + encodeURIComponent(password) },
+    signal: AbortSignal.timeout(55000)
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || '文字起こしサーバーに接続できません。');
+  return { ...result, latency: Math.round(performance.now() - started) };
+}
+
+function costLabel() {
+  return meeting.cloud ? '推定API利用料 $' + (meeting.audioSeconds * 0.006 / 60).toFixed(4) : 'API利用料 0円';
+}
+
 function readSetup() {
   const values = Object.fromEntries(new FormData(form));
   for (const key of ['name', 'purpose', 'agenda']) values[key] = values[key].trim();
@@ -51,7 +94,7 @@ function renderAnalysis(analysis) {
 
 function metrics() {
   $('metrics').textContent = '文字起こし ' + (meeting.transcribeLatency ?? '—') + ' ms　分析 ' +
-    (meeting.analysisLatency ?? '—') + ' ms　処理待ち ' + meeting.pending.length + ' 件　API利用料 0円';
+    (meeting.analysisLatency ?? '—') + ' ms　処理待ち ' + meeting.pending.length + ' 件　' + costLabel();
 }
 
 function tick() {
@@ -77,16 +120,16 @@ function updateAgenda() {
   $('nextAgenda').disabled = meeting.index === meeting.setup.agendas.length - 1 || busy || meeting.ending;
 }
 
-function start(setup, demo) {
+function start(setup, demo, password = '') {
   meeting = {
-    setup, demo, start: Date.now(), index: 0, agendaStart: 0, lastSpeech: 0, speechStart: null,
+    setup, demo, password, cloud: Boolean(password), audioSeconds: 0, start: Date.now(), index: 0, agendaStart: 0, lastSpeech: 0, speechStart: null,
     lines: [], pending: [], notes: [], signals: {}, demoIndex: 0, revision: 0
   };
   status();
   $('setup').hidden = true;
   $('finished').hidden = true;
   $('meeting').hidden = false;
-  $('mode').textContent = demo ? 'デモ会議' : 'ライブ会議';
+  $('mode').textContent = demo ? 'デモ会議' : meeting.cloud ? 'OpenAI · 有料' : '端末内 · 無料';
   $('title').textContent = setup.name;
   $('purpose').textContent = setup.purpose;
   $('capture').textContent = demo ? '架空の会議データ' : '● 録音中';
@@ -163,7 +206,11 @@ async function sendAudio() {
     while (meeting.pending.length) {
       const { blob, start, end, agenda } = meeting.pending[0];
       try {
-        const result = await transcribe(blob);
+        const result = meeting.cloud
+          ? await cloudRequest('transcribe', meeting.password, blob)
+          : await transcribe(blob);
+        if (typeof result.text !== 'string') throw new Error('認識結果を取得できませんでした。');
+        meeting.audioSeconds += end - start;
         meeting.pending.shift();
         if (meeting.recognitionError) {
           meeting.recognitionError = false;
@@ -194,6 +241,8 @@ function finishReport() {
       rows.push('', '### ' + label, ...(note[field].length ? note[field].map(line => '- ' + line) : ['記録なし']));
     }
   }
+  meeting.password = '';
+  $('totalCost').textContent = costLabel();
   $('report').textContent = rows.join('\n');
   $('meeting').hidden = true;
   $('finished').hidden = false;
@@ -227,11 +276,20 @@ form.onsubmit = async event => {
     if (!form.elements.consent.checked) throw new Error('参加者の同意と所属組織の規程を確認してください。');
     busy = true;
     $('live').disabled = true;
-    status('日本語 Whisper を準備中です。初回はモデルのダウンロードに時間がかかります。');
-    try {
-      await prepareWhisper(detail => status('Whisper を読み込んでいます：' + detail));
-    } catch (error) {
-      throw new Error('モデルを準備できませんでした。Hugging Face への接続とブラウザを確認し、もう一度開始してください。' + error.message);
+    $('engine').disabled = true;
+    const cloud = $('engine').value === 'cloud';
+    const password = cloud ? $('password').value : '';
+    if (cloud) {
+      if (!password) throw new Error('利用パスワードを入力してください。');
+      status('利用パスワードを確認しています。');
+      await cloudRequest('access', password);
+    } else {
+      status('日本語 Whisper を準備中です。初回はモデルのダウンロードに時間がかかります。');
+      try {
+        await prepareWhisper(detail => status('Whisper を読み込んでいます：' + detail));
+      } catch (error) {
+        throw new Error('モデルを準備できませんでした。Hugging Face への接続とブラウザを確認し、もう一度開始してください。' + error.message);
+      }
     }
     status('マイクの使用を許可してください。');
     microphone = await microphoneInput({
@@ -250,10 +308,16 @@ form.onsubmit = async event => {
         void sendAudio();
       }
     });
-    start(setup, false);
+    $('password').value = '';
+    start(setup, false, password);
     microphone.resume();
   } catch (error) { status(error.message); }
-  finally { busy = false; $('live').disabled = false; if (meeting) updateAgenda(); }
+  finally {
+    busy = false;
+    $('live').disabled = false;
+    $('engine').disabled = $('engine').options[0].disabled;
+    if (meeting) updateAgenda();
+  }
 };
 $('prepare').onclick = async () => {
   if (!form.reportValidity() || busy) return;
@@ -347,6 +411,7 @@ $('exportText').onclick = () => download('facilimate-transcript.txt', meeting.li
 $('delete').onclick = () => {
   if (!confirm('この画面上の会議記録を削除しますか？')) return;
   meeting = null;
+  showEngine();
   $('lines').replaceChildren();
   $('report').textContent = '';
   $('finished').hidden = true;

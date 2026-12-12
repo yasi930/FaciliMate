@@ -24,8 +24,18 @@
         <label>得たい成果<input name="outcome" maxlength="400"></label>
         <div class="pair"><label>沈黙の目安（秒）<input name="silence" type="number" value="10" required min="3" max="120"></label><label>連続発言の目安（秒）<input name="longSpeech" type="number" value="180" required min="15" max="1200"></label></div>
       </details>
-      <div class="disclosure"><p>初回は日本語対応の Whisper モデルをダウンロードします。音声の文字起こしと議事概要の整理はこの端末内で行います。音声の外部送信・永続保存、API利用料はありません。</p><label class="check"><input name="consent" type="checkbox">参加者の同意を取得し、所属組織の規程を確認しました</label></div>
-      <div class="buttons"><button type="submit" id="live">ライブ会議を開始</button><button type="button" class="secondary" id="prepare">事前質問を生成</button><button type="button" class="secondary" id="demo">デモ会議を試す</button></div>
+      <label>文字起こし方式
+        <select id="engine" disabled>
+          <option value="cloud">OpenAI · GPT-4o Transcribe（有料）</option>
+          <option value="local" selected>端末内 · Whisper Tiny（無料）</option>
+        </select>
+      </label>
+      <label id="access" hidden>利用パスワード<input type="password" id="password" autocomplete="current-password" placeholder="管理者が設定したパスワード"></label>
+      <div class="disclosure">
+        <p id="cloudNotice" hidden>録音した音声を Render 経由で OpenAI に送信します。音声60分で約0.36米ドルです。質問と議事概要は端末内で生成します。</p>
+        <p id="localNotice">初回に Whisper モデルをダウンロードします。音声は端末内で処理し、API利用料はかかりません。</p>
+        <label class="check"><input name="consent" type="checkbox">参加者の同意を取得し、所属組織の規程を確認しました</label></div>
+      <div class="buttons"><button type="submit" id="live" disabled>ライブ会議を開始</button><button type="button" class="secondary" id="prepare">事前質問を生成</button><button type="button" class="secondary" id="demo">デモ会議を試す</button></div>
       <ul id="preQuestions" hidden></ul>
     </form>
   </section>
@@ -49,7 +59,7 @@
   </section>
   <section id="finished" hidden>
     <div class="intro"><h1>会議の記録</h1><p>議事概要は自動生成です。文字起こしと照合してから共有してください。</p></div>
-    <article class="card"><h2>議事概要</h2><pre id="report"></pre></article>
+    <article class="card"><h2>議事概要</h2><p id="totalCost"></p><pre id="report"></pre></article>
     <div class="buttons toolbar"><button id="exportReport">議事概要を出力（Markdown）</button><button id="exportText" class="secondary">文字起こしを出力（テキスト）</button><button id="delete" class="danger">画面上の記録を削除</button></div>
   </section>
 </main>
